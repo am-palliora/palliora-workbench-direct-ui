@@ -33,6 +33,15 @@ const nextConfig = {
       "fs/promises": false,
       path: false,
       assert: false,
+      // NextChat's (disabled, dead-code-only) MCP feature pulls in
+      // @modelcontextprotocol/sdk's stdio transport, which imports Node
+      // core modules via the "node:" protocol form -- a bare "child_process"
+      // fallback above doesn't cover that spelling, webpack treats them as
+      // distinct specifiers.
+      "node:child_process": false,
+      "node:process": false,
+      "node:fs": false,
+      "node:path": false,
     };
 
     return config;
