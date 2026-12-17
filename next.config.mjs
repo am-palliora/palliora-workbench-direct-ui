@@ -22,6 +22,17 @@ const nextConfig = {
 
     config.resolve.fallback = {
       child_process: false,
+      // @palliora.org/chainsdk imports these Node core modules but never
+      // actually calls them in the browser code path (confirmed in
+      // palliora-gatekeeper-poc-ui's own Vite build, which externalizes
+      // the same three with just a warning). Next.js's webpack has no
+      // such default fallback and throws a hard "Module not found"
+      // instead -- this is that gap, closed the same way Vite closes it
+      // implicitly.
+      fs: false,
+      "fs/promises": false,
+      path: false,
+      assert: false,
     };
 
     return config;

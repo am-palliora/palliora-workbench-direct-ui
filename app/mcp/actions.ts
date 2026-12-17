@@ -1,4 +1,10 @@
-"use server";
+// Deliberately NOT a Server Action ("use server") in this fork: MCP spawns
+// real local server processes, which requires an actual backend -- a
+// permanent impossibility for a static, backend-free build, not a
+// bundling quirk to work around. isMcpEnabled() below is hardcoded false
+// so none of this ever runs; kept as plain client-bundled dead code
+// (every call site already gates on isMcpEnabled() first) rather than
+// deleted outright, so a future real backend could resurrect it unchanged.
 import {
   createClient,
   executeRequest,
