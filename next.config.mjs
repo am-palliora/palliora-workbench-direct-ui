@@ -33,15 +33,24 @@ const nextConfig = {
       "fs/promises": false,
       path: false,
       assert: false,
-      // NextChat's (disabled, dead-code-only) MCP feature pulls in
-      // @modelcontextprotocol/sdk's stdio transport, which imports Node
-      // core modules via the "node:" protocol form -- a bare "child_process"
-      // fallback above doesn't cover that spelling, webpack treats them as
-      // distinct specifiers.
+    };
+
+    // NextChat's (disabled, dead-code-only) MCP feature pulls in
+    // @modelcontextprotocol/sdk's stdio transport, which imports Node core
+    // modules via the "node:" protocol form. That's a URI scheme to
+    // webpack, not a plain module specifier -- resolve.fallback above
+    // never even gets consulted for it (confirmed: same UnhandledSchemeError
+    // either way), so it needs resolve.alias instead, which matches the
+    // literal "node:" string and -- a webpack5-documented pattern -- an
+    // alias value of `false` makes the import resolve to an empty module.
+    config.resolve.alias = {
+      ...config.resolve.alias,
       "node:child_process": false,
       "node:process": false,
       "node:fs": false,
+      "node:fs/promises": false,
       "node:path": false,
+      "node:assert": false,
     };
 
     return config;
