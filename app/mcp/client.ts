@@ -1,8 +1,4 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
 import { MCPClientLogger } from "./logger";
 import { ListToolsResponse, McpRequestMessage, ServerConfig } from "./types";
 import { z } from "zod";
@@ -10,37 +6,28 @@ import { z } from "zod";
 const logger = new MCPClientLogger();
 
 export function getMcpChildEnvironment(
-  configEnv?: Record<string, string>,
+  _configEnv?: Record<string, string>,
 ): Record<string, string> {
-  return {
-    ...getDefaultEnvironment(),
-    ...(configEnv ?? {}),
-  };
+  return {};
 }
 
+// createClient() used to spawn a real local MCP server child process via
+// StdioClientTransport -- removed at the import level, not just disabled,
+// because @modelcontextprotocol/sdk's stdio transport imports Node core
+// modules via the "node:" protocol form, which Next.js's webpack cannot
+// bundle for a browser target at all (neither resolve.fallback nor
+// resolve.alias intercepts that scheme -- confirmed, not assumed). Moot
+// either way: MCP is permanently disabled in this no-middleware fork
+// (every real call site gates on isMcpEnabled(), hardcoded false), since
+// spawning a local process requires a real backend process host, which
+// this fork deliberately doesn't have.
 export async function createClient(
   id: string,
-  config: ServerConfig,
+  _config: ServerConfig,
 ): Promise<Client> {
-  logger.info(`Creating client for ${id}...`);
-
-  const transport = new StdioClientTransport({
-    command: config.command,
-    args: config.args,
-    env: getMcpChildEnvironment(config.env),
-  });
-
-  const client = new Client(
-    {
-      name: `nextchat-mcp-client-${id}`,
-      version: "1.0.0",
-    },
-    {
-      capabilities: {},
-    },
+  throw new Error(
+    `createClient(${id}): MCP is not supported in this build (no backend to host a local server process).`,
   );
-  await client.connect(transport);
-  return client;
 }
 
 export async function removeClient(client: Client) {
