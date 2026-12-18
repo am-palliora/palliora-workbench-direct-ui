@@ -92,7 +92,11 @@ export interface ComputeCallResult {
 
 function hexToBytes(raw: unknown): Uint8Array {
   if (typeof raw === "string" && /^0x[0-9a-f]+$/i.test(raw)) {
-    return hexToUint8Array(raw as `0x${string}`);
+    // hexToUint8Array's TYPE declares its param as `0x${string}`, but the
+    // actual implementation requires bare hex with no prefix (see
+    // threshold.ts's doc comment for the full writeup of this real SDK
+    // type/runtime mismatch) -- strip it, don't pass raw through.
+    return hexToUint8Array(raw.slice(2) as `0x${string}`);
   }
   return new Uint8Array();
 }
