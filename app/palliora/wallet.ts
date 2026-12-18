@@ -117,6 +117,37 @@ export async function connectMetaMaskAndDerive(): Promise<DerivedIdentity> {
   return deriveIdentity(provider, address, "metamask");
 }
 
+// Magic Link's own publishable key -- a PUBLIC key by Magic's own design
+// (meant to be embedded in client code, same as a Stripe publishable
+// key), not a secret. Same key palliora-workbench-adapter's server-side
+// flow already uses (its .env's MAGIC_PUBLISHABLE_KEY) -- one Magic
+// Link app backs both. The admin SECRET key stays out of this fork
+// entirely (see config.ts's doc comment); nothing here ever needs it,
+// since there's no backend to verify a DID token against.
+const MAGIC_PUBLISHABLE_KEY = "pk_live_422BF63AE999904D";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let magicInstance: any = null;
+
+async function getMagic() {
+  if (!magicInstance) {
+    const { Magic } = await import("magic-sdk");
+    magicInstance = new Magic(MAGIC_PUBLISHABLE_KEY);
+  }
+  return magicInstance;
+}
+
+/** Signs in with Magic Link's email OTP flow and derives both keypairs from magic.rpcProvider -- the same EIP-1193 surface window.ethereum exposes, confirmed in palliora-workbench-adapter's own login.html. No backend involved: unlike that adapter's server-verified flow, the on-chain derivation here runs entirely client-side already, so there's nothing to verify a DID token against. */
+export async function connectMagicAndDerive(email: string): Promise<DerivedIdentity> {
+  const magic = await getMagic();
+  await magic.auth.loginWithEmailOTP({ email });
+  const { publicAddress } = await magic.user.getInfo();
+  if (!publicAddress) {
+    throw new Error("Magic Link sign-in did not return an account address");
+  }
+  return deriveIdentity(magic.rpcProvider, publicAddress, "magic");
+}
+
 export async function fetchBalance(
   address: string,
 ): Promise<{ raw: bigint; formatted: string }> {

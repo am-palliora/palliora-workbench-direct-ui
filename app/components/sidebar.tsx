@@ -34,7 +34,7 @@ import { Selector, showConfirm, showToast } from "./ui-lib";
 import clsx from "clsx";
 import { isMcpEnabled } from "../mcp/actions";
 import { useIdentityStore } from "../palliora/identityStore";
-import { connectMetaMaskAndDerive } from "../palliora/wallet";
+import { connectMetaMaskAndDerive, connectMagicAndDerive } from "../palliora/wallet";
 
 const DISCOVERY = [
   { name: Locale.Plugin.Name, path: Path.Plugins },
@@ -257,11 +257,35 @@ export function SideBar(props: { className?: string }) {
     }
   };
 
+  const onConnectMagic = async () => {
+    if (identity || connecting) return;
+    const email = window.prompt("Enter your email to sign in with Magic Link:");
+    if (!email) return;
+    setConnecting(true);
+    setIdentityError(null);
+    try {
+      const derived = await connectMagicAndDerive(email);
+      setIdentity(derived);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setIdentityError(message);
+      showToast(message);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   const walletButtonText = identity
     ? `${identity.walletAddress.slice(0, 6)}...${identity.walletAddress.slice(-4)}`
     : connecting
       ? "Connecting..."
       : "Connect Wallet";
+
+  const magicButtonText = identity
+    ? walletButtonText
+    : connecting
+      ? "Connecting..."
+      : "Sign in with Email";
 
   useEffect(() => {
     // 检查 MCP 是否启用
@@ -326,6 +350,19 @@ export function SideBar(props: { className?: string }) {
               identity
                 ? `Wallet: ${identity.walletAddress}\nPALI address (fund this one to chat): ${identity.signer.address}`
                 : undefined
+            }
+            disabled={!!identity || connecting}
+            shadow
+          />
+          <IconButton
+            icon={<ConnectionIcon />}
+            text={shouldNarrow ? undefined : magicButtonText}
+            className={`${styles["sidebar-bar-button"]} palliora-connect-magic-btn`}
+            onClick={onConnectMagic}
+            title={
+              identity
+                ? `Wallet: ${identity.walletAddress}\nPALI address (fund this one to chat): ${identity.signer.address}`
+                : "Sign in with email via Magic Link"
             }
             disabled={!!identity || connecting}
             shadow
