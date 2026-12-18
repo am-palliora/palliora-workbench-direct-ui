@@ -55,7 +55,14 @@ export const DEFAULT_CONFIG = {
 
   enableCodeFold: true, // code fold config
 
-  disablePromptHint: false,
+  // With this off, typing "/balance" or "/help" (our own chat commands,
+  // see runChat.ts) pops NextChat's own slash-triggered prompt-template
+  // autocomplete instead -- and while it's open, Enter selects its
+  // highlighted suggestion rather than submitting the typed command,
+  // making both commands unreachable by typing+Enter alone. Disabling it
+  // fits the built-in-masks removal above anyway: this fork has no
+  // prompt-template library left to autocomplete from.
+  disablePromptHint: true,
 
   dontShowMaskSplashScreen: false, // dont show splash screen when create chat
   // NextChat's built-in masks are all ChatGPT personas pinned to
