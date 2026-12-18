@@ -134,6 +134,7 @@ export enum ServiceProvider {
   DeepSeek = "DeepSeek",
   SiliconFlow = "SiliconFlow",
   "302.AI" = "302.AI",
+  Palliora = "Palliora",
 }
 
 // Google API safety settings, see https://ai.google.dev/gemini-api/docs/safety-settings
@@ -161,6 +162,7 @@ export enum ModelProvider {
   DeepSeek = "DeepSeek",
   SiliconFlow = "SiliconFlow",
   "302.AI" = "302.AI",
+  Palliora = "Palliora",
 }
 
 export const Stability = {
@@ -909,6 +911,24 @@ export const DEFAULT_MODELS = [
       sorted: 15,
     },
   })),
+  // Palliora-native models -- no artefact, no external API, each served
+  // directly by a guardian's own locally-hosted ollama. Kept in sync by
+  // hand with app/palliora/config.ts's nativeModels list (that file can't
+  // import from here without a circular import, and this list almost
+  // never changes).
+  ...["deepseek-r1:1.5b", "gemma3:1b", "llama3.2:1b", "qwen3:0.6b"].map(
+    (name) => ({
+      name,
+      available: true,
+      sorted: seq++,
+      provider: {
+        id: "palliora",
+        providerName: "Palliora",
+        providerType: "palliora",
+        sorted: 16,
+      },
+    }),
+  ),
 ] as const;
 
 export const CHAT_PAGE_SIZE = 15;

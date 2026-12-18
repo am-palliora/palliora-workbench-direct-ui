@@ -12,6 +12,7 @@ import MaskIcon from "../icons/mask.svg";
 import McpIcon from "../icons/mcp.svg";
 import DragIcon from "../icons/drag.svg";
 import DiscoveryIcon from "../icons/discovery.svg";
+import ConnectionIcon from "../icons/connection.svg";
 
 import Locale from "../locales";
 
@@ -29,9 +30,11 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { isIOS, useMobileScreen } from "../utils";
 import dynamic from "next/dynamic";
-import { Selector, showConfirm } from "./ui-lib";
+import { Selector, showConfirm, showToast } from "./ui-lib";
 import clsx from "clsx";
 import { isMcpEnabled } from "../mcp/actions";
+import { useIdentityStore } from "../palliora/identityStore";
+import { connectMetaMaskAndDerive } from "../palliora/wallet";
 
 const DISCOVERY = [
   { name: Locale.Plugin.Name, path: Path.Plugins },
@@ -232,6 +235,33 @@ export function SideBar(props: { className?: string }) {
   const config = useAppConfig();
   const chatStore = useChatStore();
   const [mcpEnabled, setMcpEnabled] = useState(false);
+  const identity = useIdentityStore((state) => state.identity);
+  const connecting = useIdentityStore((state) => state.connecting);
+  const setIdentity = useIdentityStore((state) => state.setIdentity);
+  const setConnecting = useIdentityStore((state) => state.setConnecting);
+  const setIdentityError = useIdentityStore((state) => state.setError);
+
+  const onConnectWallet = async () => {
+    if (identity || connecting) return;
+    setConnecting(true);
+    setIdentityError(null);
+    try {
+      const derived = await connectMetaMaskAndDerive();
+      setIdentity(derived);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setIdentityError(message);
+      showToast(message);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const walletButtonText = identity
+    ? `${identity.walletAddress.slice(0, 6)}...${identity.walletAddress.slice(-4)}`
+    : connecting
+      ? "Connecting..."
+      : "Connect Wallet";
 
   useEffect(() => {
     // 检查 MCP 是否启用
@@ -285,6 +315,15 @@ export function SideBar(props: { className?: string }) {
             text={shouldNarrow ? undefined : Locale.Discovery.Name}
             className={styles["sidebar-bar-button"]}
             onClick={() => setshowDiscoverySelector(true)}
+            shadow
+          />
+          <IconButton
+            icon={<ConnectionIcon />}
+            text={shouldNarrow ? undefined : walletButtonText}
+            className={`${styles["sidebar-bar-button"]} palliora-connect-wallet-btn`}
+            onClick={onConnectWallet}
+            title={identity ? identity.walletAddress : undefined}
+            disabled={!!identity || connecting}
             shadow
           />
         </div>
