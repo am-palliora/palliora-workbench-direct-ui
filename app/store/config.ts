@@ -58,14 +58,18 @@ export const DEFAULT_CONFIG = {
   disablePromptHint: false,
 
   dontShowMaskSplashScreen: false, // dont show splash screen when create chat
-  hideBuiltinMasks: false, // dont add builtin masks
+  // NextChat's built-in masks are all ChatGPT personas pinned to
+  // "gpt-3.5-turbo", a model that no longer exists now that
+  // DEFAULT_MODELS only lists Palliora's own models -- hidden rather
+  // than rewritten, since there are hundreds of them across masks/*.ts.
+  hideBuiltinMasks: true,
 
   customModels: "",
   models: DEFAULT_MODELS as any as LLMModel[],
 
   modelConfig: {
-    model: "gpt-4o-mini" as ModelType,
-    providerName: "OpenAI" as ServiceProvider,
+    model: "qwen3:0.6b" as ModelType,
+    providerName: "Palliora" as ServiceProvider,
     temperature: 0.5,
     top_p: 1,
     max_tokens: 4000,
