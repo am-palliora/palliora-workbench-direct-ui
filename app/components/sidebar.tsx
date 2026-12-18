@@ -322,7 +322,11 @@ export function SideBar(props: { className?: string }) {
             text={shouldNarrow ? undefined : walletButtonText}
             className={`${styles["sidebar-bar-button"]} palliora-connect-wallet-btn`}
             onClick={onConnectWallet}
-            title={identity ? identity.walletAddress : undefined}
+            title={
+              identity
+                ? `Wallet: ${identity.walletAddress}\nPALI address (fund this one to chat): ${identity.signer.address}`
+                : undefined
+            }
             disabled={!!identity || connecting}
             shadow
           />

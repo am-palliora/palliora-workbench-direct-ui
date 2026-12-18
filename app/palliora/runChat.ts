@@ -51,8 +51,14 @@ export interface RunChatResult {
 
 const MAX_TOOL_ROUNDS = 5;
 const LOW_BALANCE_THRESHOLD_PALI = "0.5";
-const LOW_BALANCE_MESSAGE =
-  "Your wallet's PALI balance is too low to run a chain-backed compute call. Fund your wallet (or redeem a coupon) and try again.";
+
+// This is the derived Substrate signer address -- distinct from the
+// connected wallet's own Ethereum address -- so it must be spelled out
+// here: there's nowhere else in the UI a user could find out which
+// address actually needs PALI.
+function lowBalanceMessage(signerAddress: string): string {
+  return `Your wallet's PALI balance is too low to run a chain-backed compute call. Fund this address (or redeem a coupon) and try again: ${signerAddress}`;
+}
 
 // Serializes chain calls per signer address within this one browser tab --
 // polkadot-js's automatic nonce management doesn't safely handle two
@@ -105,7 +111,7 @@ export async function runChat({
   const freeAtomic = BigInt((info as any).data.free.toString());
   const thresholdAtomic = toAtomicPaliAmount(LOW_BALANCE_THRESHOLD_PALI);
   if (freeAtomic < thresholdAtomic) {
-    return { content: LOW_BALANCE_MESSAGE, turnRecords: [] };
+    return { content: lowBalanceMessage(signer.address), turnRecords: [] };
   }
 
   const guardian = await selectGuardian();
