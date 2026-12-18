@@ -1,0 +1,295 @@
+/**
+ * Chat-completion orchestration -- ported from palliora-workbench-
+ * adapter's src/index.ts /v1/chat/completions handler (the model-dispatch
+ * + tool-calling-round loop specifically; the HTTP-request plumbing
+ * around it doesn't apply here). Three model sources, in the same
+ * priority order as the adapter: Palliora-native (guardian's own ollama,
+ * no artefact) -> OpenRouter (per-model artefact, none published in our
+ * manifest.json yet) -> llm-proxy/OpenAI (generic pass-through artefact,
+ * using the caller's OWN key from settings.ts, never a server-held one).
+ */
+import {
+  getApi,
+  toAtomicPaliAmount,
+  type KeyringPair,
+} from "@palliora.org/chainsdk";
+import { config, manifest } from "./config";
+import { selectGuardian } from "./guardian";
+import {
+  callArtefact,
+  callNativeInference,
+  callNativeInferenceTee,
+  callTeeAttestationDemo,
+  type ProgressFn,
+} from "./computeCall";
+import { runToolCall } from "./tools/dispatch";
+import { enabledToolSchemas } from "./tools/registry";
+import type { UserSettings } from "./settings";
+
+export interface TurnRecord {
+  agreementId: string;
+  submitBlock: number;
+  submitTxHash: string;
+  artefact?: string;
+  programContractId?: string;
+  inputAgreementId?: string;
+  /** The caller's own copy of what was sent, secrets already redacted -- only ever shown to the same browser that sent it. */
+  plaintextInput?: string;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_call_id?: string;
+  tool_calls?: any[];
+}
+
+export interface RunChatResult {
+  content: string;
+  turnRecords: TurnRecord[];
+}
+
+const MAX_TOOL_ROUNDS = 5;
+const LOW_BALANCE_THRESHOLD_PALI = "0.5";
+const LOW_BALANCE_MESSAGE =
+  "Your wallet's PALI balance is too low to run a chain-backed compute call. Fund your wallet (or redeem a coupon) and try again.";
+
+// Serializes chain calls per signer address within this one browser tab --
+// polkadot-js's automatic nonce management doesn't safely handle two
+// concurrent signAndSend calls for the same account (confirmed live by
+// palliora-workbench-adapter, the server-side equivalent of this same
+// problem). A single tab only ever has one in-flight turn in practice,
+// but two tabs open with the same wallet is a real case this still guards.
+const signerLocks = new Map<string, Promise<unknown>>();
+function withSignerLock<T>(address: string, fn: () => Promise<T>): Promise<T> {
+  const prev = signerLocks.get(address) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  signerLocks.set(
+    address,
+    run.catch(() => {}),
+  );
+  return run;
+}
+
+function resolveModelArtefactKey(
+  requestedModel: string | undefined,
+): string | null {
+  if (!requestedModel) return null;
+  for (const [key, artefact] of Object.entries(manifest.artefacts)) {
+    if (artefact.modelSlug === requestedModel) return key;
+  }
+  return null;
+}
+
+export interface RunChatParams {
+  signer: KeyringPair;
+  encAccount: KeyringPair;
+  model: string;
+  messages: ChatMessage[];
+  settings: UserSettings;
+  onProgress?: ProgressFn;
+}
+
+export async function runChat({
+  signer,
+  encAccount,
+  model,
+  messages: incomingMessages,
+  settings,
+  onProgress,
+}: RunChatParams): Promise<RunChatResult> {
+  const api = await getApi();
+  if (!api) throw new Error("Palliora API not connected");
+
+  const info = await api.query.system.account(signer.address);
+  const freeAtomic = BigInt((info as any).data.free.toString());
+  const thresholdAtomic = toAtomicPaliAmount(LOW_BALANCE_THRESHOLD_PALI);
+  if (freeAtomic < thresholdAtomic) {
+    return { content: LOW_BALANCE_MESSAGE, turnRecords: [] };
+  }
+
+  const guardian = await selectGuardian();
+  const tools = enabledToolSchemas();
+  const turnRecords: TurnRecord[] = [];
+
+  const messages = [...incomingMessages];
+  let providerResponse: any = null;
+
+  const isTeeModel =
+    typeof model === "string" &&
+    model.endsWith(config.teeModelSuffix) &&
+    config.nativeModels.includes(model.slice(0, -config.teeModelSuffix.length));
+  const baseModel = isTeeModel
+    ? model.slice(0, -config.teeModelSuffix.length)
+    : model;
+  const isNativeModel =
+    typeof baseModel === "string" && config.nativeModels.includes(baseModel);
+  const openRouterArtefactKey = resolveModelArtefactKey(model);
+
+  await withSignerLock(signer.address, async () => {
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      // ollama rejects tool-calling outright for small native models
+      // ("does not support tools", a 400 from ollama itself) -- native
+      // dispatch must never send `tools` at all.
+      const body = {
+        model: isNativeModel ? baseModel : settings.openaiModel,
+        messages,
+        stream: false,
+        ...(tools.length && !isNativeModel ? { tools } : {}),
+      };
+
+      let result;
+      let artefactKey: string;
+      let plaintextInputRedacted: string;
+
+      if (isNativeModel) {
+        const llmPayload = JSON.stringify(body);
+        artefactKey = model;
+        plaintextInputRedacted = llmPayload;
+        onProgress?.(
+          round === 0
+            ? `Thinking with ${model}...`
+            : `Reviewing the results with ${model}...`,
+        );
+        result = isTeeModel
+          ? await callNativeInferenceTee(
+              signer,
+              encAccount,
+              config.teeGuardian,
+              llmPayload,
+              onProgress,
+            )
+          : await callNativeInference(
+              signer,
+              encAccount,
+              guardian,
+              llmPayload,
+              onProgress,
+            );
+        if (isTeeModel) {
+          try {
+            const demo = await callTeeAttestationDemo(
+              signer,
+              config.teeGuardian,
+              onProgress,
+            );
+            turnRecords.push({
+              agreementId: demo.agreementId,
+              submitBlock: demo.submitBlock,
+              submitTxHash: demo.submitTxHash,
+              artefact: "tee-attestation-demo",
+              plaintextInput: `Demo container run (${config.teeWorkloadImage}) to capture real TEE attestation evidence for this guardian -- not bound to the inference answer above.`,
+            });
+          } catch (err) {
+            console.error(
+              "[runChat] TEE attestation demo step failed (non-fatal):",
+              err instanceof Error ? err.message : err,
+            );
+          }
+        }
+      } else {
+        if (!settings.openRouterApiKey && !settings.openaiApiKey) {
+          throw new Error(
+            "No LLM API key configured -- open Settings and add an OpenRouter or OpenAI-compatible API key, or pick a Palliora-native model instead.",
+          );
+        }
+        artefactKey = openRouterArtefactKey ?? "llm-proxy";
+        const llmPayload = openRouterArtefactKey
+          ? JSON.stringify({ apiKey: settings.openRouterApiKey, body })
+          : JSON.stringify({
+              apiUrl: settings.openaiApiUrl,
+              apiKey: settings.openaiApiKey,
+              body,
+            });
+        plaintextInputRedacted = openRouterArtefactKey
+          ? JSON.stringify({ apiKey: "[redacted]", body })
+          : JSON.stringify({
+              apiUrl: settings.openaiApiUrl,
+              apiKey: "[redacted]",
+              body,
+            });
+        onProgress?.(
+          round === 0
+            ? `Thinking with ${model || settings.openaiModel}...`
+            : `Reviewing the results with ${model || settings.openaiModel}...`,
+        );
+        result = await callArtefact(
+          signer,
+          encAccount,
+          guardian,
+          artefactKey,
+          llmPayload,
+          onProgress,
+        );
+      }
+
+      turnRecords.push({
+        agreementId: result.agreementId,
+        submitBlock: result.submitBlock,
+        submitTxHash: result.submitTxHash,
+        programContractId: result.programContractId,
+        artefact: artefactKey,
+        plaintextInput: plaintextInputRedacted,
+      });
+
+      try {
+        providerResponse = JSON.parse(result.content);
+      } catch {
+        throw new Error(
+          isNativeModel
+            ? `The Palliora-native model returned an unreadable response instead of a normal reply -- this is usually transient, please try again. (raw: ${result.content.slice(
+                0,
+                200,
+              )})`
+            : `The selected model is temporarily unavailable -- this is usually transient, please try again or pick a different model.`,
+        );
+      }
+
+      const assistantMessage = providerResponse.choices?.[0]?.message;
+      const toolCalls = assistantMessage?.tool_calls;
+
+      if (!toolCalls || toolCalls.length === 0) {
+        break; // final answer -- no more tool calls requested
+      }
+
+      messages.push(assistantMessage);
+      for (const call of toolCalls) {
+        onProgress?.(`Using the ${call.function.name} tool...`);
+        const outcome = await runToolCall(
+          signer,
+          encAccount,
+          guardian,
+          {
+            id: call.id,
+            name: call.function.name,
+            arguments: call.function.arguments,
+          },
+          onProgress,
+        );
+        if (
+          outcome.agreementId &&
+          outcome.submitBlock !== null &&
+          outcome.submitTxHash
+        ) {
+          turnRecords.push({
+            agreementId: outcome.agreementId,
+            submitBlock: outcome.submitBlock,
+            submitTxHash: outcome.submitTxHash,
+            programContractId: outcome.programContractId ?? undefined,
+            inputAgreementId: outcome.inputAgreementId ?? undefined,
+            artefact: outcome.artefact ?? undefined,
+            plaintextInput: outcome.plaintextInput ?? undefined,
+          });
+        }
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: outcome.content,
+        });
+      }
+    }
+  });
+
+  const finalContent = providerResponse?.choices?.[0]?.message?.content ?? "";
+  return { content: finalContent, turnRecords };
+}

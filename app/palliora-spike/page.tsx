@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 export default function PallioraSpike() {
   const [log, setLog] = useState<string[]>([]);
   const [walletLog, setWalletLog] = useState<string[]>([]);
+  const [chatLog, setChatLog] = useState<string[]>([]);
 
   useEffect(() => {
     const lines: string[] = [];
@@ -80,6 +81,67 @@ export default function PallioraSpike() {
     }
   }
 
+  async function onRunNativeChat() {
+    const lines: string[] = [];
+    const push = (s: string) => {
+      lines.push(s);
+      setChatLog([...lines]);
+    };
+    try {
+      push("importing modules...");
+      const sdk = await import("@palliora.org/chainsdk");
+      const { deriveIdentity } = await import("./../palliora/wallet");
+      const { runChat } = await import("./../palliora/runChat");
+      const { loadSettings } = await import("./../palliora/settings");
+
+      // signer = chainsdk's dev //Bob keypair (real balance on staging,
+      // the same account palliora-workbench-adapter falls back to as its
+      // own default funder) -- wallet derivation is already proven
+      // separately by the Connect Wallet check above; this test exists to
+      // prove the PORTED compute/tool-dispatch logic itself bundles and
+      // runs correctly under webpack, which needs a FUNDED signer, not a
+      // fresh unfunded wallet-derived one.
+      push("getKeyring() for a funded dev signer...");
+      const keyring = await sdk.getKeyring();
+      const signer = keyring.getPairs()[0];
+      push("signer address: " + signer.address);
+
+      // encAccount only needs to be a valid keypair for result decryption,
+      // not funded -- deriving it the normal wallet way (against a fixed
+      // fake signature, same trick the Connect Wallet check uses) is fine.
+      const fakeProvider = {
+        request: async ({ method }: { method: string }) => {
+          if (method === "personal_sign") return "0x" + "ab".repeat(65);
+          throw new Error("unexpected method " + method);
+        },
+      };
+      const identity = await deriveIdentity(
+        fakeProvider,
+        signer.address,
+        "metamask",
+      );
+      push("encAccount address: " + identity.encAccount.address);
+
+      push("running a real native-model chat turn (qwen3:0.6b)...");
+      const result = await runChat({
+        signer,
+        encAccount: identity.encAccount,
+        model: "qwen3:0.6b",
+        messages: [
+          { role: "user", content: "Reply with exactly: PALLIORA_SPIKE_OK" },
+        ],
+        settings: loadSettings(),
+        onProgress: push,
+      });
+      push("content: " + result.content);
+      push("turnRecords: " + JSON.stringify(result.turnRecords, null, 2));
+
+      push("CHAT CHECKS PASSED");
+    } catch (err: any) {
+      push("FAILED: " + (err?.stack || err?.message || String(err)));
+    }
+  }
+
   return (
     <div style={{ padding: 20, fontFamily: "monospace" }}>
       <pre style={{ whiteSpace: "pre-wrap" }}>{log.join("\n")}</pre>
@@ -88,6 +150,11 @@ export default function PallioraSpike() {
         Connect Wallet
       </button>
       <pre style={{ whiteSpace: "pre-wrap" }}>{walletLog.join("\n")}</pre>
+      <hr />
+      <button id="run-native-chat-btn" onClick={onRunNativeChat}>
+        Run Native Chat
+      </button>
+      <pre style={{ whiteSpace: "pre-wrap" }}>{chatLog.join("\n")}</pre>
     </div>
   );
 }
