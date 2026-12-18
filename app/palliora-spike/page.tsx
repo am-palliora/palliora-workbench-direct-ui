@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 
 export default function PallioraSpike() {
   const [log, setLog] = useState<string[]>([]);
+  const [walletLog, setWalletLog] = useState<string[]>([]);
 
   useEffect(() => {
     const lines: string[] = [];
@@ -52,11 +53,41 @@ export default function PallioraSpike() {
     })();
   }, []);
 
+  async function onConnectWallet() {
+    const lines: string[] = [];
+    const push = (s: string) => {
+      lines.push(s);
+      setWalletLog([...lines]);
+    };
+    try {
+      push("importing wallet module...");
+      const { connectMetaMaskAndDerive, fetchBalance } = await import(
+        "./../palliora/wallet"
+      );
+      push("connecting + deriving (2 signature prompts)...");
+      const identity = await connectMetaMaskAndDerive();
+      push("wallet address: " + identity.walletAddress);
+      push("signer address: " + identity.signer.address);
+      push("encAccount address: " + identity.encAccount.address);
+
+      push("fetching balance...");
+      const balance = await fetchBalance(identity.signer.address);
+      push("balance: " + balance.formatted);
+
+      push("WALLET CHECKS PASSED");
+    } catch (err: any) {
+      push("FAILED: " + (err?.stack || err?.message || String(err)));
+    }
+  }
+
   return (
-    <pre
-      style={{ padding: 20, fontFamily: "monospace", whiteSpace: "pre-wrap" }}
-    >
-      {log.join("\n")}
-    </pre>
+    <div style={{ padding: 20, fontFamily: "monospace" }}>
+      <pre style={{ whiteSpace: "pre-wrap" }}>{log.join("\n")}</pre>
+      <hr />
+      <button id="connect-wallet-btn" onClick={onConnectWallet}>
+        Connect Wallet
+      </button>
+      <pre style={{ whiteSpace: "pre-wrap" }}>{walletLog.join("\n")}</pre>
+    </div>
   );
 }
