@@ -10,6 +10,7 @@
  */
 import {
   getApi,
+  formatPaliAmount,
   toAtomicPaliAmount,
   type KeyringPair,
 } from "@palliora.org/chainsdk";
@@ -25,6 +26,7 @@ import {
 import { runToolCall } from "./tools/dispatch";
 import { enabledToolSchemas } from "./tools/registry";
 import type { UserSettings } from "./settings";
+import { contractLink } from "./provenanceLinks";
 
 export interface TurnRecord {
   agreementId: string;
@@ -58,6 +60,43 @@ const LOW_BALANCE_THRESHOLD_PALI = "0.5";
 // address actually needs PALI.
 function lowBalanceMessage(signerAddress: string): string {
   return `Your wallet's PALI balance is too low to run a chain-backed compute call. Fund this address (or redeem a coupon) and try again: ${signerAddress}`;
+}
+
+// Adapter-parity chat command: free, instant, never touches the LLM or
+// any compute artefact (ported from palliora-workbench-adapter's
+// matchesCommand + buildBalanceReply in src/index.ts).
+function matchesCommand(messages: ChatMessage[], command: string): boolean {
+  const last = messages[messages.length - 1];
+  return (
+    last?.role === "user" &&
+    typeof last.content === "string" &&
+    last.content.trim().toLowerCase() === command
+  );
+}
+
+async function buildBalanceReply(signer: KeyringPair): Promise<string> {
+  const api = await getApi();
+  if (!api) throw new Error("Palliora API not connected");
+  const info = await api.query.system.account(signer.address);
+  const free = BigInt((info as any).data.free.toString());
+  return `**Balance**: ${formatPaliAmount(free)}\n\n\`${signer.address}\``;
+}
+
+// Ported from the adapter's auto-appended provenance links -- there, a
+// link hit a server endpoint (`/v1/provenance/:turnId`) that re-derived
+// the full fee breakdown from chain history, including the submit
+// extrinsic's own block+index. There's no server here, and TurnRecord
+// doesn't carry an extrinsic index today, so this links only to each
+// step's compute agreement itself (contractLink) -- still a real,
+// independently-verifiable on-chain link per step, just not the fuller
+// fee-accounting report the adapter builds.
+function renderProvenanceSection(turnRecords: TurnRecord[]): string {
+  if (turnRecords.length === 0) return "";
+  const lines = turnRecords.map((record, i) => {
+    const label = record.artefact ? ` (${record.artefact})` : "";
+    return `${i + 1}. [Agreement](${contractLink(record.agreementId)})${label}`;
+  });
+  return `\n\n---\n**Provenance** (${turnRecords.length} on-chain step${turnRecords.length === 1 ? "" : "s"}):\n${lines.join("\n")}`;
 }
 
 // Serializes chain calls per signer address within this one browser tab --
@@ -106,6 +145,21 @@ export async function runChat({
 }: RunChatParams): Promise<RunChatResult> {
   const api = await getApi();
   if (!api) throw new Error("Palliora API not connected");
+
+  // /balance is a direct chain read -- answered before the low-balance
+  // gate below, since that's exactly what a low/zero balance needs to
+  // check in the first place.
+  if (matchesCommand(incomingMessages, "/balance")) {
+    return { content: await buildBalanceReply(signer), turnRecords: [] };
+  }
+
+  if (matchesCommand(incomingMessages, "/help")) {
+    return {
+      content:
+        "**Available commands**\n\n- `/balance` -- show your PALI balance\n- `/help` -- show this message\n\nEvery other message is sent to the model as a normal chat message. Each chain-backed reply includes a **Provenance** section at the bottom, linking to the on-chain compute agreement for every step taken.",
+      turnRecords: [],
+    };
+  }
 
   const info = await api.query.system.account(signer.address);
   const freeAtomic = BigInt((info as any).data.free.toString());
@@ -297,5 +351,8 @@ export async function runChat({
   });
 
   const finalContent = providerResponse?.choices?.[0]?.message?.content ?? "";
-  return { content: finalContent, turnRecords };
+  return {
+    content: finalContent + renderProvenanceSection(turnRecords),
+    turnRecords,
+  };
 }
