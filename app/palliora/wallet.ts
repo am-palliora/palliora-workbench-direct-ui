@@ -141,9 +141,16 @@ async function getMagic() {
 export async function connectMagicAndDerive(email: string): Promise<DerivedIdentity> {
   const magic = await getMagic();
   await magic.auth.loginWithEmailOTP({ email });
-  const { publicAddress } = await magic.user.getInfo();
+  // magic-sdk 33.x's getInfo() dropped the flat `publicAddress` field
+  // login.html's (older-SDK) version reads -- it now lives nested under
+  // wallets.ethereum, part of Magic's multi-chain wallet model. Found
+  // live: the flat field is always undefined on this SDK version, so
+  // this threw "did not return an account address" on every single
+  // sign-in, successful or not.
+  const metadata = await magic.user.getInfo();
+  const publicAddress = metadata?.wallets?.ethereum?.publicAddress;
   if (!publicAddress) {
-    throw new Error("Magic Link sign-in did not return an account address");
+    throw new Error("Magic Link sign-in did not return an Ethereum account address");
   }
   return deriveIdentity(magic.rpcProvider, publicAddress, "magic");
 }
