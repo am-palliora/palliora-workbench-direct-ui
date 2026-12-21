@@ -237,6 +237,7 @@ export function SideBar(props: { className?: string }) {
   const [mcpEnabled, setMcpEnabled] = useState(false);
   const identity = useIdentityStore((state) => state.identity);
   const connecting = useIdentityStore((state) => state.connecting);
+  const identityError = useIdentityStore((state) => state.error);
   const setIdentity = useIdentityStore((state) => state.setIdentity);
   const setConnecting = useIdentityStore((state) => state.setConnecting);
   const setIdentityError = useIdentityStore((state) => state.setError);
@@ -249,6 +250,10 @@ export function SideBar(props: { className?: string }) {
       const derived = await connectMetaMaskAndDerive();
       setIdentity(derived);
     } catch (err) {
+      // Logged in full (not just .message) so a failure that isn't a
+      // plain Error -- e.g. whatever shape magic-sdk throws -- is still
+      // inspectable from devtools, not just a string.
+      console.error("[Palliora] wallet connect failed:", err);
       const message = err instanceof Error ? err.message : String(err);
       setIdentityError(message);
       showToast(message);
@@ -267,6 +272,7 @@ export function SideBar(props: { className?: string }) {
       const derived = await connectMagicAndDerive(email);
       setIdentity(derived);
     } catch (err) {
+      console.error("[Palliora] Magic Link connect failed:", err);
       const message = err instanceof Error ? err.message : String(err);
       setIdentityError(message);
       showToast(message);
@@ -368,6 +374,27 @@ export function SideBar(props: { className?: string }) {
             shadow
           />
         </div>
+        {!identity && identityError && (
+          // Persistent, not just the 3s showToast() below -- found live
+          // that a Magic Link failure's toast can render underneath
+          // Magic's own still-closing overlay and go completely unseen,
+          // leaving no visible trace of what went wrong. This stays
+          // until the next connect attempt (cleared at the top of
+          // onConnectWallet/onConnectMagic) or page reload.
+          <div
+            style={{
+              margin: "0 10px 10px",
+              padding: "8px 10px",
+              fontSize: "12px",
+              color: "#d32f2f",
+              background: "rgba(211, 47, 47, 0.08)",
+              borderRadius: "8px",
+              wordBreak: "break-word",
+            }}
+          >
+            {identityError}
+          </div>
+        )}
         {showDiscoverySelector && (
           <Selector
             items={[
